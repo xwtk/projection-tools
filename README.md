@@ -59,3 +59,12 @@ python3 gen_caves.py caves_gen.h
 armv7a-linux-androideabi19-clang -O2 -fPIE -pie -Wall -Wextra -I$A -o livepatch livepatch_addons.c $A/navtest.c -ldl
 python3 $A/strip_gnu_dynamic.py livepatch
 ```
+
+## Where this came from
+
+Moved out of [hmg_nemesis](https://github.com/xwtk/hmg_nemesis) (`NEMESIS Source/tools/addons`) at commit `41ae0bc`, with its history. Paths above
+such as `packages/projection.ev-routing` are now the [projection.ev-routing](https://github.com/xwtk/projection.ev-routing)
+and [projection.carplay-ultra](https://github.com/xwtk/projection.carplay-ultra) repositories; `packages/projection.carplay-aa/native/livepatch`
+is in [projection.carplay-aa](https://github.com/xwtk/projection.carplay-aa); the porter is in hmg_nemesis.
+
+License: AGPL-3.0 (`LICENSE`), except the parts whose own notices say otherwise (`livepatch/ultra/NOTICE`).
