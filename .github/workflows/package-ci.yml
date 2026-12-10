@@ -89,9 +89,9 @@ jobs:
           if [ "$OLD" = "$VER" ]; then
             # NEMESIS installs a package by version: a unit with this version keeps its old files and its
             # old LivePatch port. Only docs, licenses, workflows and host tests may change without a bump.
-            CONTENT=$(git diff --name-only origin/main...HEAD \
-              | grep -vE '^(README[^/]*|LICENSE[^/]*|NOTICE[^/]*|ADDONS\.md|\.gitignore|NEMESIS\.data|\.github/workflows/.*|native/tests/.*)$' || true)
-            DESC=$(python3 "$TOOLS/ci/pkgcheck.py" descriptor-diff "$OLD_DATA" NEMESIS.data || true)
+            CONTENT=$(git diff --no-renames --name-only origin/main...HEAD \
+              | grep -vE '^(README[^/]*|LICENSE[^/]*|NOTICE[^/]*|ADDONS\.md|\.gitignore|NEMESIS\.data|\.github/workflows/.*|\.github/package-test\.sh|native/tests/.*)$' || true)
+            DESC=$(python3 "$TOOLS/ci/pkgcheck.py" descriptor-diff "$OLD_DATA" NEMESIS.data)
             if [ -n "$CONTENT$DESC" ]; then
               echo "::error::the package changed but package-version is still $VER; bump it in NEMESIS.data:"
               [ -z "$CONTENT" ] || echo "$CONTENT"

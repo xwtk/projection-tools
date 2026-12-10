@@ -6,7 +6,7 @@
   pkgcheck.py get PKG_DIR KEY        a [nemesis] value (id, package-version, name, changelog, ...); PKG_DIR may
                                       also be a NEMESIS.data file
   pkgcheck.py descriptor-diff OLD NEW  descriptor keys that differ, other than the wording and package-version
-                                      (exit 1 if any)
+                                      (printed; exit 0 either way, non-zero only if a file can't be read)
   pkgcheck.py notes PKG_DIR ZIP      release notes for the zip
   pkgcheck.py stick ZIP              the NEMESIS.data that installs ZIP from a USB stick root
 
@@ -156,8 +156,8 @@ def main(a: list[str]) -> None:
         print(get(Path(a[1]), a[2]))
     elif a[:1] == ["descriptor-diff"] and len(a) == 3:
         d = descriptor_diff(Path(a[1]), Path(a[2]))
-        print("\n".join(d))
-        sys.exit(1 if d else 0)
+        if d:
+            print("\n".join(d))
     elif a[:1] == ["notes"] and len(a) == 3:
         print(notes(Path(a[1]), a[2]), end="")
     elif a[:1] == ["stick"] and len(a) == 2:

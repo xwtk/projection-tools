@@ -22,7 +22,8 @@ scripts (`scripts/`, `svc/`, `bin/`, hooks) parse under mksh and call only comma
 
 - Any change to what the package is made of needs a new `package-version`: NEMESIS installs by version, so a unit
   that has the version keeps its old files and its old LivePatch port. Only `README*`, `LICENSE*`, `NOTICE*`,
-  `ADDONS.md`, `.gitignore`, `.github/workflows/` and `native/tests/` may change without one, and in `NEMESIS.data`
+  `ADDONS.md`, `.gitignore`, `.github/workflows/`, `.github/package-test.sh` and `native/tests/` may change
+  without one (`.github/package-build.sh` builds shipped files, so it counts as content), and in `NEMESIS.data`
   only `name`, `short-desc`, `detailed-desc` and `changelog` (`pkgcheck.py descriptor-diff`).
 - A new version must be newer than `main`'s, and its tag must not exist yet. Merging it releases it (with auto-tag on;
   otherwise tag the merge commit `v<version>`).
