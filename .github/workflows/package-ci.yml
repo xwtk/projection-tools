@@ -82,15 +82,20 @@ jobs:
         run: |
           cd "$PKG"
           git fetch -q origin main --tags
-          OLD=$(git show origin/main:NEMESIS.data | sed -n 's/^package-version=//p' | head -n 1)
-          CHANGED=$(git diff --name-only origin/main...HEAD)
+          OLD_DATA="$RUNNER_TEMP/main-NEMESIS.data"
+          git show origin/main:NEMESIS.data > "$OLD_DATA"
+          OLD=$(python3 "$TOOLS/ci/pkgcheck.py" get "$OLD_DATA" package-version)
           echo "package-version: main $OLD, this $VER"
           if [ "$OLD" = "$VER" ]; then
-            # NEMESIS installs a package by version: a unit with this version keeps its old files and its old LivePatch port.
-            CONTENT=$(grep -E '^(files|bin|scripts|svc|app)/' <<< "$CHANGED" || true)
-            if [ -n "$CONTENT" ]; then
-              echo "::error::package files changed but package-version is still $VER; bump it in NEMESIS.data:"
-              echo "$CONTENT"
+            # NEMESIS installs a package by version: a unit with this version keeps its old files and its
+            # old LivePatch port. Only docs, licenses, workflows and host tests may change without a bump.
+            CONTENT=$(git diff --name-only origin/main...HEAD \
+              | grep -vE '^(README[^/]*|LICENSE[^/]*|NOTICE[^/]*|ADDONS\.md|\.gitignore|NEMESIS\.data|\.github/workflows/.*|native/tests/.*)$' || true)
+            DESC=$(python3 "$TOOLS/ci/pkgcheck.py" descriptor-diff "$OLD_DATA" NEMESIS.data || true)
+            if [ -n "$CONTENT$DESC" ]; then
+              echo "::error::the package changed but package-version is still $VER; bump it in NEMESIS.data:"
+              [ -z "$CONTENT" ] || echo "$CONTENT"
+              [ -z "$DESC" ] || echo "NEMESIS.data: $DESC"
               exit 1
             fi
             exit 0
@@ -99,10 +104,10 @@ jobs:
           if git rev-parse -q --verify "refs/tags/v$VER" > /dev/null; then
             echo "::error::tag v$VER already exists"; exit 1
           fi
-          if [ "$(printf '%s\n%s\n' "$OLD" "$VER" | sort -V | tail -n 1)" != "$VER" ]; then
+          if [ -n "$OLD" ] && [ "$(printf '%s\n%s\n' "$OLD" "$VER" | sort -V | tail -n 1)" != "$VER" ]; then
             echo "::error::$VER is not newer than $OLD"; exit 1
           fi
-          if ! grep -q '^changelog=' NEMESIS.data; then
+          if [ -z "$(python3 "$TOOLS/ci/pkgcheck.py" get NEMESIS.data changelog)" ]; then
             echo "::warning::no changelog= in NEMESIS.data: Package Manager shows nothing under the update"
           fi
 

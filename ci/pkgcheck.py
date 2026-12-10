@@ -3,7 +3,10 @@
 
   pkgcheck.py check PKG_DIR          descriptor (NEMESIS's own validate()), every file it names is there,
                                       head-unit scripts parse under mksh and call only commands the unit has
-  pkgcheck.py get PKG_DIR KEY        a [nemesis] value (id, package-version, name, changelog, ...)
+  pkgcheck.py get PKG_DIR KEY        a [nemesis] value (id, package-version, name, changelog, ...); PKG_DIR may
+                                      also be a NEMESIS.data file
+  pkgcheck.py descriptor-diff OLD NEW  descriptor keys that differ, other than the wording and package-version
+                                      (exit 1 if any)
   pkgcheck.py notes PKG_DIR ZIP      release notes for the zip
   pkgcheck.py stick ZIP              the NEMESIS.data that installs ZIP from a USB stick root
 
@@ -36,7 +39,18 @@ SHELL = shutil.which("mksh") or shutil.which("bash")
 
 
 def meta(pkg: Path) -> dict[tuple[str, str], str]:
-    return parse_ini((pkg / "NEMESIS.data").read_bytes().decode("utf-8"))
+    f = pkg if pkg.is_file() else pkg / "NEMESIS.data"
+    return parse_ini(f.read_bytes().decode("utf-8"))
+
+
+# Descriptor keys that only describe the package; any other change changes what installs.
+WORDING = {"name", "short-desc", "detailed-desc", "changelog", "package-version"}
+
+
+def descriptor_diff(old: Path, new: Path) -> list[str]:
+    a, b = meta(old), meta(new)
+    return sorted(f"[{s}] {k}" for (s, k) in set(a) | set(b)
+                  if not (s == "nemesis" and k in WORDING) and a.get((s, k)) != b.get((s, k)))
 
 
 def get(pkg: Path, key: str) -> str:
@@ -140,6 +154,10 @@ def main(a: list[str]) -> None:
         sys.exit(check(Path(a[1])))
     elif a[:1] == ["get"] and len(a) == 3:
         print(get(Path(a[1]), a[2]))
+    elif a[:1] == ["descriptor-diff"] and len(a) == 3:
+        d = descriptor_diff(Path(a[1]), Path(a[2]))
+        print("\n".join(d))
+        sys.exit(1 if d else 0)
     elif a[:1] == ["notes"] and len(a) == 3:
         print(notes(Path(a[1]), a[2]), end="")
     elif a[:1] == ["stick"] and len(a) == 2:

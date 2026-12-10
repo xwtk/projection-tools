@@ -15,14 +15,14 @@ TOOLS=$(cd "$(dirname "$0")" && pwd)
 export PKG NEMESIS_SRC
 mkdir -p "$OUT"
 
-if [ -x "$PKG/.github/package-build.sh" ]; then
+if [ -f "$PKG/.github/package-build.sh" ]; then
     echo "::group::package-build.sh"
-    (cd "$PKG" && ./.github/package-build.sh)
+    (cd "$PKG" && bash ./.github/package-build.sh)
     echo "::endgroup::"
 fi
-if [ -x "$PKG/.github/package-test.sh" ]; then
+if [ -f "$PKG/.github/package-test.sh" ]; then
     echo "::group::package-test.sh"
-    (cd "$PKG" && ./.github/package-test.sh)
+    (cd "$PKG" && bash ./.github/package-test.sh)
     echo "::endgroup::"
 fi
 
@@ -43,7 +43,7 @@ names = z.namelist()
 kv = parse_ini((pkg / "NEMESIS.data").read_bytes().decode())
 miss = []
 for (sec, key), val in kv.items():
-    if key in ("source", "tool", "pack", "path", "favicon") and val:
+    if key in ("source", "tool", "pack", "path", "favicon", "preinstall", "postinstall", "preuninstall", "postuninstall") and val:
         v = val.strip('"').rstrip("/")
         if v not in names and not any(n.startswith(v + "/") for n in names):
             miss.append(f"[{sec}] {key}={v}")

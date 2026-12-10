@@ -20,8 +20,10 @@ scripts (`scripts/`, `svc/`, `bin/`, hooks) parse under mksh and call only comma
 
 ## Version rules (pull requests into main)
 
-- Changes under `files/`, `bin/`, `scripts/`, `svc/` or `app/` need a new `package-version`: NEMESIS installs by
-  version, so a unit that has the version keeps its old files and its old LivePatch port.
+- Any change to what the package is made of needs a new `package-version`: NEMESIS installs by version, so a unit
+  that has the version keeps its old files and its old LivePatch port. Only `README*`, `LICENSE*`, `NOTICE*`,
+  `ADDONS.md`, `.gitignore`, `.github/workflows/` and `native/tests/` may change without one, and in `NEMESIS.data`
+  only `name`, `short-desc`, `detailed-desc` and `changelog` (`pkgcheck.py descriptor-diff`).
 - A new version must be newer than `main`'s, and its tag must not exist yet. Merging it releases it (with auto-tag on;
   otherwise tag the merge commit `v<version>`).
 
@@ -29,10 +31,26 @@ scripts (`scripts/`, `svc/`, `bin/`, hooks) parse under mksh and call only comma
 
 - Settings › Actions › General: allow actions and reusable workflows from `xwtk/projection-tools` (allowed when the
   repository allows all actions).
-- Secrets, only in `enhanced.projection` (it builds the EPP app): `NEMESIS_KEYSTORE_B64` (`base64 < manager/nemesis.keystore`,
-  the key the EPP app and the Manager are signed with), and `NEMESIS_KEY_ALIAS` / `NEMESIS_KEY_PASS` if they are not `nemesis`.
+- Environment `release` (Settings › Environments): required reviewers there hold each release until approved. If it
+  limits deployment branches, allow tags `v*` too (a tag release runs on the tag).
+- Secrets, only in `enhanced.projection` (it builds the EPP app), as **environment secrets of `release`** so only an
+  approved release can read them: `NEMESIS_KEYSTORE_B64` (`base64 < manager/nemesis.keystore`, the key the EPP app and
+  the Manager are signed with), and `NEMESIS_KEY_ALIAS` / `NEMESIS_KEY_PASS` if they are not `nemesis`. Without the
+  key the release stops; it never ships a test-signed app.
 - Variables: `NEMESIS_AUTO_TAG=true` to tag and release on merge; `NEMESIS_RELEASE_DRAFT=true` for draft releases.
-- Environment `release`: required reviewers there hold each release until approved.
+  No package has a tag yet, so the first push to `main` after `NEMESIS_AUTO_TAG=true` releases the version it has.
+
+If a release was refused at the `release` environment or failed after the tag was made, auto-tag does not try again:
+fix it, then Actions › Package › Run workflow from `main` with the tag (or from the tag itself).
+
+## Rolling this out
+
+1. Merge projection-tools' `release/ci-cd` into `main`.
+2. In each package's `release/ci-cd`, switch `package.yml` to `ci/package.yml` from here (`@main`, no `tools_ref`)
+   before merging it into `main`: a tag release runs the `package.yml` of the tagged commit, so no commit on `main`
+   may point at `release/ci-cd`.
+3. Then set `NEMESIS_AUTO_TAG` where wanted.
+4. New packages: copy `ci/package.yml` to `.github/workflows/package.yml`.
 
 Not covered (needs the stock apps, which are not published): rebuilding the LivePatch packs (`build.py`, the porter),
 `srccheck.py`, and porting on a real build.

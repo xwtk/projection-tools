@@ -104,7 +104,6 @@ jobs:
         id: build
         env:
           OUT: ${{ github.workspace }}/dist
-          NEMESIS_RELEASE: "1"
         run: bash "$TOOLS/ci/build.sh"
 
       - name: Publish

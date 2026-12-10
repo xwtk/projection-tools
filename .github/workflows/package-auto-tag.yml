@@ -6,6 +6,11 @@ name: Package auto-tag
 # does not start workflows by itself).
 on:
   workflow_call:
+    inputs:
+      tools_ref:
+        description: projection-tools ref for ci/ (the same as the one in `uses:`)
+        type: string
+        default: main
     outputs:
       tag:
         description: The tag made, or empty
@@ -17,16 +22,36 @@ permissions:
 jobs:
   tag:
     runs-on: ubuntu-24.04
+    concurrency:
+      group: package-auto-tag-${{ github.repository }}
+      cancel-in-progress: false
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          path: pkg
+
+      - uses: actions/checkout@v4
+        with:
+          repository: xwtk/hmg_nemesis
+          ref: main
+          path: nemesis
+
+      - uses: actions/checkout@v4
+        with:
+          repository: xwtk/projection-tools
+          ref: ${{ inputs.tools_ref }}
+          path: tools
 
       - id: tag
+        env:
+          NEMESIS_SRC: ${{ github.workspace }}/nemesis/NEMESIS Source
         run: |
-          VER=$(sed -n 's/^package-version=//p' NEMESIS.data | head -n 1 | tr -d '"\r')
+          cd pkg
+          VER=$(python3 ../tools/ci/pkgcheck.py get . package-version)
+          ID=$(python3 ../tools/ci/pkgcheck.py get . id)
           [ -n "$VER" ] || { echo "::error::no package-version in NEMESIS.data"; exit 1; }
           TAG=v$VER
           git fetch -q --tags origin
@@ -35,7 +60,7 @@ jobs:
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "$TAG" -m "$(sed -n 's/^id=//p' NEMESIS.data | head -n 1) $VER" "$GITHUB_SHA"
+          git tag -a "$TAG" -m "$ID $VER" "$GITHUB_SHA"
           git push origin "refs/tags/$TAG"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "Tagged $GITHUB_SHA as $TAG"
