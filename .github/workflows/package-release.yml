@@ -1,0 +1,128 @@
+name: Package release
+
+# Called from a package repository's package.yml for a v<package-version> tag on a commit on main
+# (pushed by hand, or by package-auto-tag.yml). Builds the package, signed with the NEMESIS key when the
+# package builds an APK, and publishes <id>-<version>.zip, NEMESIS.data and sha256sums.txt.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      draft:
+        type: boolean
+        default: false
+      tools_ref:
+        description: projection-tools ref for ci/ (the same as the one in `uses:`)
+        type: string
+        default: main
+    secrets:
+      NEMESIS_KEYSTORE_B64:
+        required: false
+      NEMESIS_KEY_ALIAS:
+        required: false
+      NEMESIS_KEY_PASS:
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish
+    runs-on: ubuntu-24.04
+    # Required reviewers on this environment (in the package repository) hold each release until approved.
+    environment: release
+    concurrency:
+      group: package-release-${{ github.repository }}-${{ inputs.tag }}
+      cancel-in-progress: false
+    env:
+      TAG: ${{ inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+      PKG: ${{ github.workspace }}/packages/${{ github.event.repository.name }}
+      NEMESIS_SRC: ${{ github.workspace }}/nemesis/NEMESIS Source
+      TOOLS: ${{ github.workspace }}/tools
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          path: packages/${{ github.event.repository.name }}
+          fetch-depth: 0
+
+      - uses: actions/checkout@v4
+        with:
+          repository: xwtk/hmg_nemesis
+          ref: main
+          path: nemesis
+
+      - uses: actions/checkout@v4
+        with:
+          repository: xwtk/projection-tools
+          ref: ${{ inputs.tools_ref }}
+          path: tools
+
+      - name: Check the tag
+        run: |
+          VER=$(python3 "$TOOLS/ci/pkgcheck.py" get "$PKG" package-version)
+          [ "$TAG" = "v$VER" ] || { echo "::error::tag $TAG does not match package-version $VER in NEMESIS.data (wanted v$VER)"; exit 1; }
+          cd "$PKG"
+          git fetch -q origin main
+          git merge-base --is-ancestor HEAD origin/main \
+            || { echo "::error::$TAG ($(git rev-parse --short HEAD)) is not on main; merge first, then tag"; exit 1; }
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error::a release for $TAG already exists; delete it first to rebuild"; exit 1
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Toolchain
+        run: bash "$TOOLS/ci/setup.sh"
+
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.NEMESIS_KEYSTORE_B64 }}
+          KEY_ALIAS: ${{ secrets.NEMESIS_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.NEMESIS_KEY_PASS }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "No NEMESIS_KEYSTORE_B64 secret: a package that builds an APK stops here (its package-build.sh needs the key)"
+            exit 0
+          fi
+          K="$RUNNER_TEMP/keys"
+          mkdir -p "$K" && chmod 700 "$K"
+          base64 -d <<< "$KEYSTORE_B64" > "$K/nemesis.keystore"
+          {
+            echo "NEMESIS_KEYSTORE=$K/nemesis.keystore"
+            echo "NEMESIS_KEY_ALIAS=${KEY_ALIAS:-nemesis}"
+            echo "NEMESIS_KEY_PASS=${KEY_PASS:-nemesis}"
+          } >> "$GITHUB_ENV"
+
+      - name: Build and check the package
+        id: build
+        env:
+          OUT: ${{ github.workspace }}/dist
+        run: bash "$TOOLS/ci/build.sh"
+
+      - name: Publish
+        env:
+          DRAFT: ${{ (inputs.draft || vars.NEMESIS_RELEASE_DRAFT == 'true') && 'true' || 'false' }}
+          ZIP: ${{ steps.build.outputs.zip }}
+          VER: ${{ steps.build.outputs.version }}
+        run: |
+          NAME=$(python3 "$TOOLS/ci/pkgcheck.py" get "$PKG" name)
+          python3 "$TOOLS/ci/pkgcheck.py" notes "$PKG" "$ZIP" > "$RUNNER_TEMP/notes.md"
+          FLAGS=(-R "$GITHUB_REPOSITORY" --verify-tag --title "${NAME:-$GITHUB_REPOSITORY} $VER" --notes-file "$RUNNER_TEMP/notes.md")
+          if [ "$DRAFT" = true ]; then FLAGS+=(--draft); else FLAGS+=(--latest); fi
+          gh release create "$TAG" "${FLAGS[@]}" dist/*
+          {
+            echo "### $ZIP"
+            echo
+            echo "Release: $(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json url --jq .url)$([ "$DRAFT" = true ] && echo ' (draft)')"
+            echo
+            echo '```'
+            cat dist/sha256sums.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
