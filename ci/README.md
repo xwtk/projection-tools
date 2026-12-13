@@ -22,7 +22,7 @@ scripts (`scripts/`, `svc/`, `bin/`, hooks) parse under mksh and call only comma
 
 - Any change to what the package is made of needs a new `package-version`: NEMESIS installs by version, so a unit
   that has the version keeps its old files and its old LivePatch port. Only `README*`, `LICENSE*`, `NOTICE*`,
-  `ADDONS.md`, `.gitignore`, `.github/workflows/`, `.github/package-test.sh` and `native/tests/` may change
+  `ADDONS.md`, `.gitignore`, `.github/workflows/`, `.github/package-test.sh`, `.github/CODEOWNERS` and `native/tests/` may change
   without one (`.github/package-build.sh` builds shipped files, so it counts as content), and in `NEMESIS.data`
   only `name`, `short-desc`, `detailed-desc` and `changelog` (`pkgcheck.py descriptor-diff`).
 - A new version must be newer than `main`'s, and its tag must not exist yet. Merging it releases it (with auto-tag on;
@@ -39,7 +39,9 @@ scripts (`scripts/`, `svc/`, `bin/`, hooks) parse under mksh and call only comma
   the Manager are signed with), and `NEMESIS_KEY_ALIAS` / `NEMESIS_KEY_PASS` if they are not `nemesis`. Without the
   key the release stops; it never ships a test-signed app.
 - Variables: `NEMESIS_AUTO_TAG=true` to tag and release on merge; `NEMESIS_RELEASE_DRAFT=true` for draft releases.
-  No package has a tag yet, so the first push to `main` after `NEMESIS_AUTO_TAG=true` releases the version it has.
+- `.github/CODEOWNERS` (`* @xwtk`) and a protected `main` (Settings › Branches): a pull request with one approving
+  code-owner review, stale approvals dismissed, last push approved; required check `ci / Build and check`;
+  no force pushes or deletions.
 
 If a release was refused at the `release` environment or failed after the tag was made, auto-tag does not try again:
 fix it, then Actions › Package › Run workflow from `main` with the tag (or from the tag itself).
