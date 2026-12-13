@@ -1,0 +1,118 @@
+name: Package CI
+
+# Called from each package repository's .github/workflows/package.yml on pull requests and pushes:
+# builds the package zip with a throwaway signing key, checks it, and on a pull request into main
+# checks the version rules. Needs no secrets.
+on:
+  workflow_call:
+    inputs:
+      tools_ref:
+        description: projection-tools ref for ci/ (the same as the one in `uses:`)
+        type: string
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Build and check
+    runs-on: ubuntu-24.04
+    env:
+      PKG: ${{ github.workspace }}/packages/${{ github.event.repository.name }}
+      NEMESIS_SRC: ${{ github.workspace }}/nemesis/NEMESIS Source
+      TOOLS: ${{ github.workspace }}/tools
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: packages/${{ github.event.repository.name }}
+          fetch-depth: 0
+
+      - uses: actions/checkout@v4
+        with:
+          repository: xwtk/hmg_nemesis
+          ref: main
+          path: nemesis
+
+      - uses: actions/checkout@v4
+        with:
+          repository: xwtk/projection-tools
+          ref: ${{ inputs.tools_ref }}
+          path: tools
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Toolchain
+        run: bash "$TOOLS/ci/setup.sh"
+
+      - name: Test signing key
+        run: |
+          K="$RUNNER_TEMP/test.keystore"
+          keytool -genkeypair -keystore "$K" -alias nemesis -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass nemesis -keypass nemesis -dname 'CN=NEMESIS CI test key,O=NEMESIS,C=US' > /dev/null 2>&1
+          { echo "NEMESIS_KEYSTORE=$K"; echo "NEMESIS_KEY_ALIAS=nemesis"; echo "NEMESIS_KEY_PASS=nemesis"; } >> "$GITHUB_ENV"
+
+      - name: Build and check the package (test-signed)
+        id: build
+        env:
+          OUT: ${{ github.workspace }}/dist
+        run: bash "$TOOLS/ci/build.sh"
+
+      - name: Add-ons stack on carplay-aa without clashes
+        run: |
+          [ -d "$PKG/files/porter/delta" ] || { echo "no fingerprint pack: nothing to check"; exit 0; }
+          SELF=${{ github.event.repository.name }}
+          ARGS=()
+          for r in projection.carplay-aa projection.turn-by-turn projection.carplay-ultra projection.ev-routing projection.wifi-recovery; do
+            if [ "$r" = "$SELF" ]; then d=$PKG; else
+              d=$RUNNER_TEMP/others/$r
+              git clone -q --depth 1 "https://github.com/xwtk/$r.git" "$d"
+            fi
+            [ -d "$d/files/porter/delta" ] && ARGS+=("${r#projection.}=$d/files/porter")
+          done
+          python3 "$TOOLS/addoncheck.py" "${ARGS[@]}"
+
+      - name: Version rules
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        env:
+          VER: ${{ steps.build.outputs.version }}
+        run: |
+          cd "$PKG"
+          git fetch -q origin main --tags
+          OLD_DATA="$RUNNER_TEMP/main-NEMESIS.data"
+          git show origin/main:NEMESIS.data > "$OLD_DATA"
+          OLD=$(python3 "$TOOLS/ci/pkgcheck.py" get "$OLD_DATA" package-version)
+          echo "package-version: main $OLD, this $VER"
+          if [ "$OLD" = "$VER" ]; then
+            # NEMESIS installs a package by version: a unit with this version keeps its old files and its
+            # old LivePatch port. Only docs, licenses, workflows and host tests may change without a bump.
+            CONTENT=$(git diff --no-renames --name-only origin/main...HEAD \
+              | grep -vE '^(README[^/]*|LICENSE[^/]*|NOTICE[^/]*|ADDONS\.md|\.gitignore|NEMESIS\.data|\.github/workflows/.*|\.github/package-test\.sh|native/tests/.*)$' || true)
+            DESC=$(python3 "$TOOLS/ci/pkgcheck.py" descriptor-diff "$OLD_DATA" NEMESIS.data)
+            if [ -n "$CONTENT$DESC" ]; then
+              echo "::error::the package changed but package-version is still $VER; bump it in NEMESIS.data:"
+              [ -z "$CONTENT" ] || echo "$CONTENT"
+              [ -z "$DESC" ] || echo "NEMESIS.data: $DESC"
+              exit 1
+            fi
+            exit 0
+          fi
+          echo "Version change $OLD -> $VER: merging this releases v$VER"
+          if git rev-parse -q --verify "refs/tags/v$VER" > /dev/null; then
+            echo "::error::tag v$VER already exists"; exit 1
+          fi
+          if [ -n "$OLD" ] && [ "$(printf '%s\n%s\n' "$OLD" "$VER" | sort -V | tail -n 1)" != "$VER" ]; then
+            echo "::error::$VER is not newer than $OLD"; exit 1
+          fi
+          if [ -z "$(python3 "$TOOLS/ci/pkgcheck.py" get NEMESIS.data changelog)" ]; then
+            echo "::warning::no changelog= in NEMESIS.data: Package Manager shows nothing under the update"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.build.outputs.id }}-${{ steps.build.outputs.version }}-${{ github.sha }}-TEST-SIGNED
+          path: dist/
+          retention-days: 14
