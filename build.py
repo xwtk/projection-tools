@@ -65,7 +65,7 @@ PACKS = {
 MOD = {"ev": ("7", "34.0.0", "--debug", "18"), "aa": ("7", "34.0.0", "--debug", "18"), "ultra": ("8", "36.0.0", "--release", "19")}
 # aa shares ev's sources: the classes that go in HKMC_GPM (with their inner classes)
 ONLY = {"aa": ("epp/ev/Aa", "epp/ev/AaModel", "epp/ev/Car", "epp/ev/Mod", "epp/ev/Precondition", "epp/ev/Profile","org/egmp/carplay/ev/app/VehicleSource",
-               "org/egmp/carplay/ev/app/Calibration", "org/egmp/carplay/ev/app/RoadModel")}
+               "org/egmp/carplay/ev/app/Calibration", "org/egmp/carplay/ev/app/ChargeCurve", "org/egmp/carplay/ev/app/RoadModel")}
 # compile-only signatures of the head unit's classes the mods call (not packaged)
 STUBS = os.path.join(HERE, "stubs")
 
