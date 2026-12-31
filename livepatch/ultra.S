@@ -14,11 +14,13 @@ code:
     .equ STREAM_PC, 5
     .equ STREAM_RET, 6
     .equ COMMAND_RET, 7
+    .equ SEND_AT, 8
 
     GATE gate_info, epp_ultra_on, code + 0x0 + 1, stock_info + 1
     GATE gate_setup, epp_ultra_on, code + 0x26 + 1, stock_setup + 1
     GATE gate_stream, epp_ultra_on, code + 0x46 + 1, stock_stream + 1
     GATE gate_command, epp_ultra_on, code + 0x74 + 1, stock_command + 1
+    GATE gate_command_r8, epp_ultra_on, command_r8 + 1, stock_command + 1
 
 stock_info:                   @ the site's bl AirPlayCopyServerInfo, back after the site
     LADR lr, INFO_RET
@@ -43,9 +45,25 @@ stock_command:                @ the site's mov r9, r0; cmp r0, #0
     cmp r0, #0
     JUMP COMMAND_RET
 
+command_r8:                   @ ultra/seg.S's cpc_stub_command for the newer library (livepatch_addons.c, ultra_r8): the plist
+    mov r9, r0                @ is in r8, not r7, and err at [sp, #0x74], not [sp, #0x7c]
+    push {r0, lr}
+    mov r1, r8
+    mov r2, r4
+    bl code + COMMAND_HOOK    @ gen_caves.py: cpc_command_hook(type, plist, HTTP request): 1 = answered
+    mov r3, r0
+    pop {r0, lr}
+    cbnz r3, 1f
+    cmp r0, #0                @ the site's own, and on after it
+    JUMP COMMAND_RET
+1:  mov.w r4, #200
+    movs r3, #0
+    str r3, [sp, #0x74]
+    JUMP SEND_AT
+
     .p2align 2
     .global table
 table:
-    .space 8 * 4
+    .space 9 * 4
     .asciz "eppultra1"
     .p2align 2
