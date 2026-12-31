@@ -129,12 +129,21 @@ def u32(uc, a):
     return struct.unpack("<I", bytes(uc.mem_read(a, 4)))[0]
 
 
+# libCarPlayCore's four sites: /info, the session SETUP, a stream SETUP, POST /command; then the reply to /command, the stack slot of
+# its error, and the gate that goes to ultra.S's command_r8 (None: to ultra.bin's own stub)
+CORES = ((0x9c20, 0x12430, 0x11718, 0xaf10, 0xaf6c, 0x7c, None),        # the older library (to USA 260507)
+         (0x9c20, 0x124b8, 0x117a0, 0xaf30, 0xaf8c, 0x74, 0xf8e8))      # the newer one (USA 260903)
+
+
 def core(path):
-    print("libCarPlayCore gates:", path)
     uc = load(path)
     seg = cave(path)
-    on = {0x9c20: seg + 0x0, 0x12430: seg + 0x26, 0x11718: seg + 0x46, 0xaf10: seg + 0x74}
-    off = {0x9c20: m(0x91FC), 0x12430: m(0x12434), 0x11718: m(0x1171C), 0xaf10: m(0xAF14)}
+    bw = lambda a: u32(uc, BASE + m(a)) & 0xD000F800 == 0x9000F000      # b.w
+    INFO, SETUP, STREAM, COMMAND, SEND, err, r8 = [c for c in CORES if all(bw(a) for a in c[:4])][0]
+    print("libCarPlayCore gates:", path, "(plist in r8)" if r8 else "(plist in r7)")
+    command = seg + (0x74 if not r8 else (r8 + 0x1e + u32(uc, BASE + seg + r8 + 0x2c)) & ~1)      # common.S's GATE: 3b + 4 + word 1
+    on = {INFO: seg + 0x0, SETUP: seg + 0x26, STREAM: seg + 0x46, COMMAND: command}
+    off = {INFO: m(0x91FC), SETUP: m(SETUP + 4), STREAM: m(STREAM + 4), COMMAND: m(COMMAND + 4)}
     f = STATE + "cp-climate"
     cases = [("loaded", {f: "loaded 1.2.2\n"}, True),
              ("off", {f: "off\n"}, False),
@@ -160,19 +169,19 @@ def core(path):
                 check(name, cpsr >> 28 == FLAGS >> 28, "flags %#x" % (cpsr >> 28))
                 print("  ok   %-16s -> CarPlay Ultra" % name)
                 continue
-            if site == 0x9c20:  # bl AirPlayCopyServerInfo: lr = return after the site
+            if site == INFO:  # bl AirPlayCopyServerInfo: lr = return after the site
                 same(name, init, regs, sp, cpsr, ("lr", "r12"))
                 check(name, regs[13] == BASE + m(0x9c25), "lr %#x" % regs[13])
-            elif site == 0x12430:  # ldr.w r0, [pc, #0x7f0]
+            elif site == SETUP:  # ldr.w r0, [pc, #0x7f0]
                 same(name, init, regs, sp, cpsr, ("r0",))
-                check(name, regs[0] == u32(uc, BASE + m(0x12c24)), "r0 %#x" % regs[0])
+                check(name, regs[0] == u32(uc, BASE + m(SETUP + 0x7f4)), "r0 %#x" % regs[0])
                 check(name, cpsr >> 28 == FLAGS >> 28, "flags %#x" % (cpsr >> 28))
-            elif site == 0x11718:  # ldr r0, [pc, #0x3ec]; add r0, pc
+            elif site == STREAM:  # ldr r0, [pc, #0x3ec]; add r0, pc
                 same(name, init, regs, sp, cpsr, ("r0",))
-                want = (u32(uc, BASE + m(0x11b08)) + BASE + m(0x1171E)) & 0xFFFFFFFF
+                want = (u32(uc, BASE + m(STREAM + 0x3f0)) + BASE + m(STREAM + 6)) & 0xFFFFFFFF
                 check(name, regs[0] == want, "r0 %#x, want %#x" % (regs[0], want))
                 check(name, cpsr >> 28 == FLAGS >> 28, "flags %#x" % (cpsr >> 28))
-            elif site == 0xaf10:  # mov r9, r0; cmp r0, #0
+            elif site == COMMAND:  # mov r9, r0; cmp r0, #0
                 same(name, init, regs, sp, cpsr, ("r9",))
                 check(name, regs[9] == init[0], "r9 %#x" % regs[9])
                 z = (cpsr >> 30) & 1
@@ -180,6 +189,33 @@ def core(path):
             print("  ok   %-16s -> %s" % (name, "CarPlay Ultra" if went_on else "stock"))
         if not failures:
             print("  ok   %#x (all cases)" % site)
+    # /command with Ultra on: its hook gets (type, plist, HTTP request); 0: on after the site as stock, 1: the reply, status 200
+    bl = u32(uc, BASE + seg + 0x7c)                                     # in cpc_stub_command
+    hook, seen, answer = BASE + seg + 0x80 + ((bl & 0x3FF) << 12 | (bl >> 16 & 0x7FF) << 1), [], []
+
+    def command_hook(uc, a, s, _):
+        seen.append([uc.reg_read(UC_ARM_REG_R0 + i) for i in range(3)] + [uc.reg_read(UC_ARM_REG_SP)])
+        for r, v in ((UC_ARM_REG_R0, answer[0]), (UC_ARM_REG_R1, 0xBAD1), (UC_ARM_REG_R2, 0xBAD2), (UC_ARM_REG_R3, 0xBAD3), (UC_ARM_REG_R12, 0xBADC)):
+            uc.reg_write(r, v)                          # what a C function may change
+        uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+    uc.hook_add(UC_HOOK_CODE, command_hook, begin=hook, end=hook)
+    for answer, stop in (([0], COMMAND + (4 if r8 else 8)), ([1], SEND)):   # ultra.bin's own stub does the site's beq.w too
+        name = "/command answered %d" % answer[0]
+        seen.clear()
+        hit, init, regs, sp, cpsr, _ = run(uc, m(COMMAND), {BASE + m(stop)}, {f: "loaded 1.2.2\n"}, {err: 0x5EED})
+        check(name, hit.get("at") == BASE + m(stop), "went to %s" % hit)
+        check(name, len(seen) == 1 and seen[0][:3] == [init[0], init[8 if r8 else 7], init[4]], "hook's arguments %s" % seen)
+        check(name, seen and seen[0][3] % 8 == 0, "sp not 8-aligned at the call")
+        check(name, regs[9] == init[0], "r9 %#x" % regs[9])
+        if answer[0]:
+            check(name, regs[4] == 200 and u32(uc, SP0 + err) == 0, "status %d, error %#x" % (regs[4], u32(uc, SP0 + err)))
+            same(name, init, regs, sp, cpsr, ("r0", "r1", "r2", "r3", "r4", "r9", "r12", "lr"))
+        else:
+            check(name, regs[0] == init[0] and u32(uc, SP0 + err) == 0x5EED and not cpsr >> 30 & 1, "not as stock")
+            same(name, init, regs, sp, cpsr, ("r1", "r2", "r3", "r9", "r12", "lr"))
+        if not failures:
+            print("  ok   %s: %s" % (name, "the reply, 200" if answer[0] else "on after the site"))
 
 
 def session(path):

@@ -174,7 +174,7 @@ static const struct site ultra_sites[U_N] = {
     {"COMMAND", 12, "06f29c4138460023????????81460028", NULL, 0},
     {"SEND", 0, "1f9830b1dff8????784401683229????", NULL, 0},
     {"F_B6D0", 0, "4ef2cf53cff6ff731f9340f2c31447e4", NULL, 0},
-    {"F_D59C", 12, "08bd00bfd02301004c2d01002de9f041", NULL, 0},
+    {"F_D59C", 12, "08bd00bf????????????????2de9f04105460e46", NULL, 0},
     {"F_F014", 0, "f0b5d0f8e41387b0064600200d9f0e9d", NULL, 0},
     {"LOG_CMP", 0, "1e2b834681971c913d92????????1f9f", SETUP_FN, 0x24},
     {"STREAM", 0, "??4878440668322e????????099a149d501ca842", SETUP_FN, 0x848},
@@ -182,6 +182,13 @@ static const struct site ultra_sites[U_N] = {
     {"LOG_INIT", 0, "1e21????????0028????????2868dbe932671428", SETUP_FN, 0x167a},
     {"LOG_FLAG", 0, "00211c9a0391dff8????dff8????dff8", SETUP_FN, 0x1694},
     {"LOG_PRINT", 12, "f8360492cde90067029479441e227b44", SETUP_FN, 0x16b0},
+};
+/* the newer library (Brazil 260415, Korea 260902, USA 260903 and on): COMMAND, SEND and F_B6D0, with the plist in r8, not r7, and
+ * err at [sp, #0x74], not [sp, #0x7c] */
+static const struct site ultra_r8[] = {
+    {"COMMAND", 12, "07f29c4140460023????????81460028", NULL, 0},
+    {"SEND", 0, "1d9931b1dff8????78440268322a????????b8f1", NULL, 0},
+    {"F_B6D0", 0, "4ef2cf50cff6ff701d9040f2c314????????", NULL, 0},
 };
 
 /* ultra.bin's table: word i at ULTRA_CALLS + 4 * i = the address - (cave + ULTRA_CALLS) */
@@ -230,11 +237,16 @@ static int find_got(const struct image *im, const char *name, uint32_t *va)
 
 static int patch_ultra(struct image *im, uint32_t *s)
 {
-    uint32_t call[COUNT(ultra_calls)], sz, info, lit_setup, lit_stream, at, w;
-    int i;
-    if (cave_there(im, "eppultra1", ULTRA_TABLE + 8 * 4))
+    uint32_t call[COUNT(ultra_calls)], sz, info, lit_setup, lit_stream, untyped, at, w;
+    struct site sites[U_N];
+    int i, r8, cond;
+    if (cave_there(im, "eppultra1", ULTRA_TABLE + 9 * 4))
         return ST_ALREADY;
-    if (locate_sites(im, "ultra", ultra_sites, U_N, s) != ST_STOCK)
+    memcpy(sites, ultra_sites, sizeof sites);
+    r8 = find_win(im, ultra_r8[0].win, &at) == 0;
+    if (r8)
+        memcpy(sites + U_COMMAND, ultra_r8, sizeof ultra_r8);
+    if (locate_sites(im, "ultra", sites, U_N, s) != ST_STOCK)
         return ST_REFUSE;
     for (i = 0; i < COUNT(ultra_calls); i++) {
         const struct call *c = &ultra_calls[i];
@@ -250,10 +262,12 @@ static int patch_ultra(struct image *im, uint32_t *s)
         if (rc != 0)
             return refuse("ultra", c->name, 0);
     }
-    /* stock instructions: bl AirPlayCopyServerInfo; mov r9, r0 + cmp r0, #0; ldr r0 + add r0, pc; ldr.w r0;
-     * cmp r3, #30; movs r1, #30; movs r1, #0; movs r2, #30 */
+    /* stock instructions: bl AirPlayCopyServerInfo; mov r9, r0 + cmp r0, #0 + beq.w F_B6D0; ldr r0 + add r0, pc;
+     * ldr.w r0; cmp r3, #30; movs r1, #30; movs r1, #0; movs r2, #30 */
     if (dec_bl(s[U_INFO], r16(im->b + s[U_INFO]), r16(im->b + s[U_INFO] + 2), 1, &info) != 0 || info != (call[0] & ~1u) ||
         !bytes_at(im, s[U_COMMAND], "81460028") ||
+        dec_bcond(s[U_COMMAND] + 4, r16(im->b + s[U_COMMAND] + 4), r16(im->b + s[U_COMMAND] + 6), &cond, &untyped) != 0 ||
+        cond != 0 || untyped != s[U_F_B6D0] ||
         !bytes_at(im, s[U_STREAM] + 1, "487844") || lit_of(im, s[U_STREAM], &lit_stream) != 0 ||
         !bytes_at(im, s[U_SETUP], "dff8") || (im->b[s[U_SETUP] + 3] & 0xf0) != 0 || lit_of(im, s[U_SETUP], &lit_setup) != 0 ||
         !bytes_at(im, s[U_LOG_CMP], "1e2b") || !bytes_at(im, s[U_LOG_INIT], "1e21") ||
@@ -264,15 +278,16 @@ static int patch_ultra(struct image *im, uint32_t *s)
     for (i = 0; i < COUNT(ultra_calls); i++)
         w32(im->b + at + ULTRA_CALLS + 4 * i, call[i] - (at + ULTRA_CALLS));
     {
-        /* ultra.S: INFO_RET, INFO_CALL, SETUP_LIT, SETUP_RET, STREAM_LIT, STREAM_PC, STREAM_RET, COMMAND_RET */
-        const uint32_t t[8] = {s[U_INFO] + 5, call[0] | 1, lit_setup, s[U_SETUP] + 5, lit_stream, s[U_STREAM] + 6,
-                               s[U_STREAM] + 5, s[U_COMMAND] + 5};
+        /* ultra.S: INFO_RET, INFO_CALL, SETUP_LIT, SETUP_RET, STREAM_LIT, STREAM_PC, STREAM_RET, COMMAND_RET, SEND_AT */
+        const uint32_t t[9] = {s[U_INFO] + 5, call[0] | 1, lit_setup, s[U_SETUP] + 5, lit_stream, s[U_STREAM] + 6,
+                               s[U_STREAM] + 5, s[U_COMMAND] + 5, s[U_SEND] + 1};
         w = at + ULTRA_TABLE;
-        for (i = 0; i < 8; i++)
+        for (i = 0; i < COUNT(t); i++)
             w32(im->b + w + 4 * i, t[i] - w);
     }
     if (branch_to(im, s[U_INFO], at + GATE_INFO_AT) || branch_to(im, s[U_SETUP], at + GATE_SETUP_AT) ||
-        branch_to(im, s[U_STREAM], at + GATE_STREAM_AT) || branch_to(im, s[U_COMMAND], at + GATE_COMMAND_AT))
+        branch_to(im, s[U_STREAM], at + GATE_STREAM_AT) ||
+        branch_to(im, s[U_COMMAND], at + (r8 ? GATE_COMMAND_R8_AT : GATE_COMMAND_AT)))
         return refuse("ultra", "branch out of range", at);
     im->b[s[U_LOG_CMP]] = 50;
     im->b[s[U_LOG_INIT]] = 50;

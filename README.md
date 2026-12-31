@@ -24,7 +24,8 @@ function where it has one), the stock instructions checked, the code in a cave i
 `iAP2ControlIden_InitBeforeCreatePacket` enable the vehicle status group (0x13) through the cave, and puts the control
 session's mutex and the session handle's offsets, read from the stock code, in the cave's header. There is no version
 check: what libcarplayev.so relies on is checked in the library, and a library without it is refused (`session` and
-`client`). `movetest.py` also re-encodes the code's calls into the PLT, so the session kind is tested on moved copies.
+`client`). `ultra` knows both builds of libCarPlayCore, the older one (to USA 260507) and the newer one (Brazil 260415, Korea 260902, USA
+260903), which keeps the request of POST /command in other places: the newer one's gate goes to `command_r8` in `ultra.S`. `movetest.py` also re-encodes the code's calls into the PLT, so the session kind is tested on moved copies.
 
 A fourth kind, `aa` (libautoreceiver_infobank, for Android Auto), adds no cave: three places in stock functions are changed. It
 gives the same file before or after projection.turn-by-turn's `recv`. `build.py aa` builds HKMC_GPM's part of
@@ -51,11 +52,12 @@ The `ultra.bin` here is cp-climate 1.2.2's build of `ultra/` with its log lines 
 gives the same code with the strings laid out differently. To ship a new build: `native.py ultra livepatch/ultra.bin`,
 then `gen_caves.py` and `livepatch` below, then `gatetest.py` and `movetest.py`.
 
-It is the same file in both packages, and not projection.carplay-aa's own binary, because the caves are GPL-3.0-or-later.
-NDK r21e, `A=packages/projection.carplay-aa/native/livepatch`:
+It is the same source for both packages, and not projection.carplay-aa's own binary, because the caves are GPL-3.0-or-later.
+NDK r21e, `A=packages/projection.carplay-aa/native/livepatch` (projection.carplay-ultra 1.0.2: NDK r27c, `armv7a-linux-androideabi21-clang`
+with `-Wl,-z,max-page-size=4096`; projection.ev-routing's has no `ultra` change and stays as it is):
 
 ```sh
-python3 gen_caves.py caves_gen.h
+python3 gen_caves.py caves_gen.h          # "caves_gen.h ultra" links only that cave anew; CAVES_CC and CAVES_BINUTILS: an NDK instead of GCC
 armv7a-linux-androideabi19-clang -O2 -fPIE -pie -Wall -Wextra -I$A -o livepatch livepatch_addons.c $A/navtest.c -ldl
 python3 $A/strip_gnu_dynamic.py livepatch
 ```
