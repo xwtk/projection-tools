@@ -240,7 +240,8 @@ static int patch_ultra(struct image *im, uint32_t *s)
     uint32_t call[COUNT(ultra_calls)], sz, info, lit_setup, lit_stream, untyped, at, w;
     struct site sites[U_N];
     int i, r8, cond;
-    if (cave_there(im, "eppultra1", ULTRA_TABLE + 9 * 4))
+    if (cave_there(im, "eppultra1", ULTRA_TABLE + 9 * 4) ||
+        cave_there(im, "eppultra1", 0xf984))      /* the cave of projection.carplay-ultra 1.0.1 and before: the same patch */
         return ST_ALREADY;
     memcpy(sites, ultra_sites, sizeof sites);
     r8 = find_win(im, ultra_r8[0].win, &at) == 0;
